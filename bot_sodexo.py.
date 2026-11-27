@@ -32,7 +32,7 @@ NOMBRE_HOJA = "BD PROGRAMA 2026"
 PESTAÑA_MATRIZ = "BD MATRIZ"
 PESTAÑA_RELOJ = "RELOJ"
 
-MAX_PAGINAS = 2
+MAX_PAGINAS = 5
 
 def conectar_sheets():
     gc = gspread.service_account(filename='credentials.json')
