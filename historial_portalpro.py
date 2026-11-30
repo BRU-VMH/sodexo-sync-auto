@@ -15,7 +15,7 @@ PASSWORD_SODEXO = os.environ.get("PASSWORD_SODEXO", "")
 NOMBRE_HOJA = "BD PROGRAMA 2026"
 PESTAÑA_MATRIZ = "BD MATRIZ"
 PESTAÑA_HISTORIAL = "HISTORIAL PORTAL PRO"
-MAX_PAGINAS = 2
+MAX_PAGINAS = 25
 
 # Colores RGB (0 a 1) para Estado Portal Pro (Columna AL en BD MATRIZ)
 COLORES_ESTADO = {
@@ -114,9 +114,12 @@ async def extraer_ots_portalpro(page):
 
     registros = []
     pagina = 1
+    wos_vistos_pagina_anterior = set()
 
     while pagina <= MAX_PAGINAS:
         rows = await page.query_selector_all("table tbody tr")
+        wos_pagina_actual = set()
+
         for row in rows:
             cells = await row.query_selector_all("td")
             if not cells:
@@ -124,6 +127,9 @@ async def extraer_ots_portalpro(page):
 
             textos = [" ".join((await c.inner_text()).split()) for c in cells]
             wo = textos[0] if len(textos) > 0 else ""
+            if wo:
+                wos_pagina_actual.add(norm_clave(wo))
+
             if "BCP" not in wo.upper():
                 continue
 
@@ -174,6 +180,10 @@ async def extraer_ots_portalpro(page):
 
         if pagina >= MAX_PAGINAS:
             break
+
+        if wos_pagina_actual and wos_pagina_actual == wos_vistos_pagina_anterior:
+            break
+        wos_vistos_pagina_anterior = wos_pagina_actual
 
         sig = str(pagina + 1)
         btn = await page.query_selector(f"button:has-text('{sig}'), a:has-text('{sig}')")
