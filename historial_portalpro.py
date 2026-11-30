@@ -18,35 +18,45 @@ PESTAÑA_MATRIZ = "BD MATRIZ"
 PESTAÑA_HISTORIAL = "HISTORIAL PORTAL PRO"
 MAX_PAGINAS = 25
 
-# Colores RGB (0 a 1) para Estado Portal Pro (Columna AL en BD MATRIZ)
+ESTADOS_CONOCIDOS = [
+    "PROGRAMACION DE TRABAJOS",
+    "EN COTIZACION",
+    "ASIGNADO",
+    "APROBADO",
+    "TERMINADO",
+    "VALIDADO",
+    "ANULADO",
+]
+
+# Fondos de celda marcados y contrastados (RGB 0 a 1) para Columna AL en BD MATRIZ
 COLORES_ESTADO = {
     "ASIGNADO": CellFormat(
-        backgroundColor=Color(0.95, 0.96, 0.98),
-        textFormat={"foregroundColor": Color(0.15, 0.20, 0.28), "bold": True},
+        backgroundColor=Color(0.82, 0.87, 0.96),
+        textFormat={"foregroundColor": Color(0.10, 0.16, 0.28), "bold": True},
     ),
     "EN COTIZACION": CellFormat(
-        backgroundColor=Color(0.90, 0.95, 1.0),
-        textFormat={"foregroundColor": Color(0.05, 0.30, 0.65), "bold": True},
+        backgroundColor=Color(0.72, 0.86, 1.0),
+        textFormat={"foregroundColor": Color(0.04, 0.24, 0.55), "bold": True},
     ),
     "APROBADO": CellFormat(
-        backgroundColor=Color(0.88, 0.98, 0.92),
-        textFormat={"foregroundColor": Color(0.05, 0.45, 0.20), "bold": True},
+        backgroundColor=Color(0.70, 0.94, 0.78),
+        textFormat={"foregroundColor": Color(0.04, 0.36, 0.15), "bold": True},
     ),
     "PROGRAMACION DE TRABAJOS": CellFormat(
-        backgroundColor=Color(1.0, 0.97, 0.85),
-        textFormat={"foregroundColor": Color(0.55, 0.35, 0.0), "bold": True},
+        backgroundColor=Color(1.0, 0.90, 0.62),
+        textFormat={"foregroundColor": Color(0.45, 0.26, 0.0), "bold": True},
     ),
     "TERMINADO": CellFormat(
-        backgroundColor=Color(0.93, 0.89, 1.0),
-        textFormat={"foregroundColor": Color(0.32, 0.12, 0.58), "bold": True},
+        backgroundColor=Color(0.84, 0.76, 1.0),
+        textFormat={"foregroundColor": Color(0.26, 0.08, 0.48), "bold": True},
     ),
     "VALIDADO": CellFormat(
-        backgroundColor=Color(0.85, 0.92, 1.0),
-        textFormat={"foregroundColor": Color(0.10, 0.25, 0.55), "bold": True},
+        backgroundColor=Color(0.66, 0.80, 1.0),
+        textFormat={"foregroundColor": Color(0.06, 0.18, 0.45), "bold": True},
     ),
     "ANULADO": CellFormat(
-        backgroundColor=Color(0.96, 0.96, 0.96),
-        textFormat={"foregroundColor": Color(0.45, 0.45, 0.45), "bold": False},
+        backgroundColor=Color(0.86, 0.86, 0.86),
+        textFormat={"foregroundColor": Color(0.30, 0.30, 0.30), "bold": True},
     ),
 }
 
@@ -84,6 +94,90 @@ def extraer_mt(texto):
         return ""
     m = re.search(r"\b(MT\d{6,12})\b", str(texto).upper())
     return m.group(1) if m else ""
+
+
+def extraer_estado_y_subestado(textos):
+    estado_raw = ""
+    subestado_raw = ""
+
+    for t in textos:
+        lineas = [re.sub(r"\s+", " ", ln).strip() for ln in t.splitlines() if ln.strip()]
+        if not lineas:
+            continue
+
+        texto_celda_norm = norm_clave(t)
+        estado_en_celda = ""
+        for candidato in ESTADOS_CONOCIDOS:
+            if candidato in texto_celda_norm:
+                estado_en_celda = candidato
+                break
+
+        if estado_en_celda and not estado_raw:
+            estado_raw = estado_en_celda
+
+            # Buscar subestado en las líneas de la misma celda distintas al estado
+            candidatos_linea = []
+            for ln in lineas:
+                ln_norm = norm_clave(ln)
+                if not ln_norm:
+                    continue
+                if ln_norm == estado_en_celda or ln_norm in ESTADOS_CONOCIDOS:
+                    continue
+                # Quitar prefijo del estado si viene pegado en la misma línea
+                ln_limpio = re.sub(
+                    r"^(EN COTIZACI[ÓO]N|ASIGNADO|APROBADO|PROGRAMACI[ÓO]N DE TRABAJOS|TERMINADO|VALIDADO|ANULADO)\s*[:\-–—]?\s*",
+                    "",
+                    ln,
+                    flags=re.IGNORECASE,
+                ).strip()
+                if ln_limpio and norm_clave(ln_limpio) not in ESTADOS_CONOCIDOS:
+                    candidatos_linea.append(ln_limpio)
+
+            if candidatos_linea:
+                subestado_raw = " ".join(candidatos_linea)
+
+        elif estado_en_celda and estado_en_celda != estado_raw and not subestado_raw:
+            subestado_raw = " ".join(lineas)
+
+    # Respaldo: si aún no hay subestado, buscar texto descriptivo corto que no sea fecha, prioridad, usuario ni botón
+    if not subestado_raw and estado_raw:
+        for t in textos:
+            lineas = [re.sub(r"\s+", " ", ln).strip() for ln in t.splitlines() if ln.strip()]
+            for ln in lineas:
+                ln_norm = norm_clave(ln)
+                if (
+                    not ln_norm
+                    or ln_norm == estado_raw
+                    or ln_norm in ESTADOS_CONOCIDOS
+                    or re.fullmatch(r"\d{1,3}", ln_norm)
+                    or re.search(r"\b\d{2}/\d{2}/\d{4}\b", ln_norm)
+                    or "MT000" in ln_norm
+                    or "BCP" in ln_norm
+                ):
+                    continue
+                if any(
+                    k in ln_norm
+                    for k in [
+                        "PROGRAMACION",
+                        "CONFIRMACION",
+                        "VALIDACION",
+                        "COTIZACION",
+                        "REVISION",
+                        "DOCUMENTACION",
+                        "VISITA",
+                        "CLIENTE",
+                        "APROBACION",
+                    ]
+                ):
+                    subestado_raw = ln
+                    break
+            if subestado_raw:
+                break
+
+    if norm_clave(subestado_raw) == norm_clave(estado_raw):
+        subestado_raw = ""
+
+    return estado_raw, re.sub(r"\s+", " ", subestado_raw).strip()
 
 
 def conectar_sheets():
@@ -134,39 +228,23 @@ async def extraer_ots_portalpro(page):
             if not cells:
                 continue
 
-            textos = [" ".join((await c.inner_text()).split()) for c in cells]
-            wo = textos[0] if len(textos) > 0 else ""
+            textos_raw = [(await c.inner_text()).strip() for c in cells]
+            textos_limpios = [" ".join(t.split()) for t in textos_raw]
+            wo = textos_limpios[0] if len(textos_limpios) > 0 else ""
             if wo:
                 wos_pagina_actual.add(norm_clave(wo))
 
             if "BCP" not in wo.upper():
                 continue
 
-            agencia = textos[4] if len(textos) > 4 else ""
-            detalle = " | ".join(textos)
+            agencia = textos_limpios[4] if len(textos_limpios) > 4 else ""
+            detalle = " | ".join(textos_limpios)
             mt = extraer_mt(detalle)
 
-            estado_raw = ""
-            subestado_raw = ""
-            for t in textos:
-                u = norm_clave(t)
-                for candidato in [
-                    "PROGRAMACION DE TRABAJOS",
-                    "EN COTIZACION",
-                    "ASIGNADO",
-                    "APROBADO",
-                    "TERMINADO",
-                    "VALIDADO",
-                    "ANULADO",
-                ]:
-                    if candidato in u:
-                        if not estado_raw:
-                            estado_raw = candidato
-                        elif candidato != estado_raw and not subestado_raw:
-                            subestado_raw = t
+            estado_raw, subestado_raw = extraer_estado_y_subestado(textos_raw)
 
             botones = []
-            for t in textos[-3:]:
+            for t in textos_limpios[-3:]:
                 for b in [
                     "Asg. visita",
                     "Doc. inicial",
@@ -183,7 +261,7 @@ async def extraer_ots_portalpro(page):
                 "agencia": norm_clave(agencia),
                 "mt": norm_clave(mt),
                 "estado": estado_raw,
-                "subestado": subestado_raw.strip(),
+                "subestado": subestado_raw,
                 "botones": ", ".join(botones),
             })
 
@@ -269,6 +347,7 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
     actualizados_matriz = 0
     actualizados_hist = 0
     creados_hist = 0
+    subestados_capturados = 0
 
     for ot in ots_portal:
         match = buscar_fila_matriz(filas_matriz, ot["wo"], ot["mt"], ot["agencia"])
@@ -287,6 +366,9 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
         nuevo_al = ot["estado"]
         nuevo_am = ot["subestado"]
         nuevo_an = ot["botones"]
+
+        if nuevo_am:
+            subestados_capturados += 1
 
         hubo_cambio = (
             norm_clave(estado_actual_al) != norm_clave(nuevo_al)
@@ -345,6 +427,7 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
 
     print(
         f"Resumen -> BD MATRIZ actualizadas: {actualizados_matriz} | "
+        f"Subestados detectados: {subestados_capturados} | "
         f"HISTORIAL creadas: {creados_hist}, actualizadas: {actualizados_hist} | "
         f"Colores AL: {len(formatos_al)}"
     )
