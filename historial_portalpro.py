@@ -1,11 +1,12 @@
 import asyncio
 import os
 import re
+import time
 from datetime import datetime
 import zoneinfo
 from playwright.async_api import async_playwright
 import gspread
-from gspread_formatting import CellFormat, Color, format_cell_range
+from gspread_formatting import CellFormat, Color, format_cell_ranges
 
 TZ_LIMA = zoneinfo.ZoneInfo("America/Lima")
 
@@ -59,6 +60,14 @@ MAPA_COL_HISTORIAL = {
 }
 
 
+def col_num_a_letra(n):
+    res = ""
+    while n > 0:
+        n, rem = divmod(n - 1, 26)
+        res = chr(65 + rem) + res
+    return res
+
+
 def norm_clave(texto):
     if not texto:
         return ""
@@ -80,7 +89,7 @@ def extraer_mt(texto):
 def conectar_sheets():
     gc = gspread.service_account(filename="credentials.json")
     sh = gc.open(NOMBRE_HOJA)
-    return sh.worksheet(PESTAÑA_MATRIZ), sh.worksheet(PESTAÑA_HISTORIAL)
+    return sh, sh.worksheet(PESTAÑA_MATRIZ), sh.worksheet(PESTAÑA_HISTORIAL)
 
 
 async def iniciar_sesion(page):
@@ -178,6 +187,8 @@ async def extraer_ots_portalpro(page):
                 "botones": ", ".join(botones),
             })
 
+        print(f"Página {pagina} leída -> OTs BCP acumuladas: {len(registros)}")
+
         if pagina >= MAX_PAGINAS:
             break
 
@@ -198,7 +209,6 @@ async def extraer_ots_portalpro(page):
 
 
 def buscar_fila_matriz(filas_matriz, wo_portal, mt_portal, agencia_portal):
-    # 1. Filtro principal por WO (Col B -> índice 1)
     candidatos_wo = []
     for idx, fila in enumerate(filas_matriz, start=2):
         wo_sheet = norm_clave(fila[1] if len(fila) > 1 else "")
@@ -208,14 +218,12 @@ def buscar_fila_matriz(filas_matriz, wo_portal, mt_portal, agencia_portal):
     if not candidatos_wo:
         return None
 
-    # 2. Refuerzo con MT (Col E -> índice 4)
     if mt_portal:
         for idx, fila in candidatos_wo:
             mt_sheet = norm_clave(fila[4] if len(fila) > 4 else "")
             if mt_sheet == mt_portal:
                 return idx, fila
 
-    # 3. Refuerzo con Agencia (Col D -> índice 3)
     if agencia_portal:
         for idx, fila in candidatos_wo:
             ag_sheet = norm_clave(fila[3] if len(fila) > 3 else "")
@@ -225,7 +233,21 @@ def buscar_fila_matriz(filas_matriz, wo_portal, mt_portal, agencia_portal):
     return candidatos_wo[0]
 
 
-def procesar_actualizaciones(sheet_matriz, sheet_historial, ots_portal):
+def enviar_batch_values(sh, updates_data):
+    if not updates_data:
+        return
+    tam_lote = 80
+    for i in range(0, len(updates_data), tam_lote):
+        lote = updates_data[i : i + tam_lote]
+        sh.values_batch_update({
+            "valueInputOption": "USER_ENTERED",
+            "data": lote,
+        })
+        if i + tam_lote < len(updates_data):
+            time.sleep(1.5)
+
+
+def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
     ahora_str = datetime.now(TZ_LIMA).strftime("%d/%m/%Y %H:%M:%S")
 
     filas_matriz = sheet_matriz.get_all_values()[1:]
@@ -235,10 +257,18 @@ def procesar_actualizaciones(sheet_matriz, sheet_historial, ots_portal):
     for r_idx, fila in enumerate(filas_hist[1:], start=2):
         wo_h = norm_clave(fila[0] if len(fila) > 0 else "")
         if wo_h:
-            mapa_hist_por_wo[wo_h] = r_idx
+            mapa_hist_por_wo[wo_h] = {
+                "fila_num": r_idx,
+                "valores": fila,
+            }
+
+    updates_values = []
+    nuevas_filas_hist = []
+    formatos_al = []
 
     actualizados_matriz = 0
     actualizados_hist = 0
+    creados_hist = 0
 
     for ot in ots_portal:
         match = buscar_fila_matriz(filas_matriz, ot["wo"], ot["mt"], ot["agencia"])
@@ -265,43 +295,63 @@ def procesar_actualizaciones(sheet_matriz, sheet_historial, ots_portal):
         )
 
         if hubo_cambio:
-            sheet_matriz.update(
-                range_name=f"AL{fila_num}:AO{fila_num}",
-                values=[[nuevo_al, nuevo_am, nuevo_an, ahora_str]],
-                value_input_option="USER_ENTERED",
-            )
-            if nuevo_al in COLORES_ESTADO:
-                try:
-                    format_cell_range(sheet_matriz, f"AL{fila_num}", COLORES_ESTADO[nuevo_al])
-                except Exception:
-                    pass
+            updates_values.append({
+                "range": f"'{PESTAÑA_MATRIZ}'!AL{fila_num}:AO{fila_num}",
+                "values": [[nuevo_al, nuevo_am, nuevo_an, ahora_str]],
+            })
             actualizados_matriz += 1
+
+        if nuevo_al in COLORES_ESTADO:
+            formatos_al.append((f"AL{fila_num}", COLORES_ESTADO[nuevo_al]))
+
+        col_hito = MAPA_COL_HISTORIAL.get(nuevo_al)
 
         if ot["wo"] not in mapa_hist_por_wo:
             nueva_fila_hist = [ot["wo"], supervisor_mat, agencia_mat, ticket_mat, "", "", "", "", ""]
-            col_hito = MAPA_COL_HISTORIAL.get(nuevo_al)
             if col_hito:
                 nueva_fila_hist[col_hito - 1] = ahora_str
-            sheet_historial.append_row(nueva_fila_hist, value_input_option="USER_ENTERED")
-            mapa_hist_por_wo[ot["wo"]] = len(sheet_historial.get_all_values())
-            actualizados_hist += 1
+            nuevas_filas_hist.append(nueva_fila_hist)
+            mapa_hist_por_wo[ot["wo"]] = {
+                "fila_num": None,
+                "valores": nueva_fila_hist,
+            }
+            creados_hist += 1
         else:
-            r_hist = mapa_hist_por_wo[ot["wo"]]
-            col_hito = MAPA_COL_HISTORIAL.get(nuevo_al)
-            if col_hito:
-                valor_existente = sheet_historial.cell(r_hist, col_hito).value
-                if not valor_existente:
-                    sheet_historial.update_cell(r_hist, col_hito, ahora_str)
+            info_h = mapa_hist_por_wo[ot["wo"]]
+            r_hist = info_h["fila_num"]
+            fila_h_actual = info_h["valores"]
+            if r_hist and col_hito:
+                val_existente = fila_h_actual[col_hito - 1] if len(fila_h_actual) >= col_hito else ""
+                if not str(val_existente).strip():
+                    letra_col = col_num_a_letra(col_hito)
+                    updates_values.append({
+                        "range": f"'{PESTAÑA_HISTORIAL}'!{letra_col}{r_hist}",
+                        "values": [[ahora_str]],
+                    })
                     actualizados_hist += 1
+
+    enviar_batch_values(sh, updates_values)
+
+    if nuevas_filas_hist:
+        time.sleep(1.5)
+        sheet_historial.append_rows(nuevas_filas_hist, value_input_option="USER_ENTERED")
+
+    if formatos_al:
+        try:
+            time.sleep(1.0)
+            format_cell_ranges(sheet_matriz, formatos_al)
+        except Exception as e:
+            print(f"Aviso aplicando colores en AL: {e}")
 
     print(
         f"Resumen -> BD MATRIZ actualizadas: {actualizados_matriz} | "
-        f"HISTORIAL PORTAL PRO actualizadas/creadas: {actualizados_hist}"
+        f"HISTORIAL creadas: {creados_hist}, actualizadas: {actualizados_hist} | "
+        f"Colores AL: {len(formatos_al)}"
     )
 
 
 async def main():
-    sheet_matriz, sheet_historial = conectar_sheets()
+    sh, sheet_matriz, sheet_historial = conectar_sheets()
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         context = await browser.new_context(device_scale_factor=2)
@@ -311,7 +361,7 @@ async def main():
             await iniciar_sesion(page)
             ots = await extraer_ots_portalpro(page)
             if ots:
-                procesar_actualizaciones(sheet_matriz, sheet_historial, ots)
+                procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots)
         finally:
             await browser.close()
 
