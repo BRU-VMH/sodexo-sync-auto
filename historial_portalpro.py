@@ -67,14 +67,13 @@ COLORES_ESTADO = {
 }
 
 # Mapeo de estado normalizado -> columna (1-based) en HISTORIAL PORTAL PRO
-# E=5 (Asignado), F=6 (En Cotización), G=7 (Aprobado), H=8 (Prog. Trabajos), I=9 (Terminado), J=10 (Validado)
+# E=5 (Asignado), F=6 (En Cotización), G=7 (Aprobado), H=8 (Prog. Trabajos), I=9 (Terminado)
 MAPA_COL_HISTORIAL = {
     "ASIGNADO": 5,
     "EN COTIZACION": 6,
     "APROBADO": 7,
     "PROGRAMACION DE TRABAJOS": 8,
     "TERMINADO": 9,
-    "VALIDADO": 10,
 }
 
 
@@ -102,6 +101,28 @@ def extraer_mt(texto):
         return ""
     m = re.search(r"\b(MT\d{6,12})\b", str(texto).upper())
     return m.group(1) if m else ""
+
+
+def extraer_fecha_asignacion(textos_limpios):
+    # En la tabla de PortalPro, "Fecha de Asignación" viene como DD/MM/YYYY HH:MM:SS
+    # Evitamos fechas que vengan precedidas por etiquetas de "Fechas" (Reg:, Reg.Vis:, Conf.Vis:, Ini.Ejec:, Ini.Prog:)
+    for t in textos_limpios:
+        t_limpio = re.sub(r"\s+", " ", t).strip()
+        if re.search(r"\b(REG|REG\.VIS|CONF\.VIS|INI\.EJEC|INI\.PROG)\s*:", t_limpio, flags=re.IGNORECASE):
+            continue
+        m = re.search(r"\b(\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2})\b", t_limpio)
+        if m:
+            return m.group(1)
+
+    for t in textos_limpios:
+        t_limpio = re.sub(r"\s+", " ", t).strip()
+        if re.search(r"\b(REG|REG\.VIS|CONF\.VIS|INI\.EJEC|INI\.PROG)\s*:", t_limpio, flags=re.IGNORECASE):
+            continue
+        m = re.search(r"\b(\d{2}/\d{2}/\d{4})\b", t_limpio)
+        if m:
+            return f"{m.group(1)} 00:00:00"
+
+    return ""
 
 
 def extraer_estado_y_subestado(textos):
@@ -246,6 +267,7 @@ async def extraer_ots_portalpro(page):
             mt = extraer_mt(detalle)
 
             estado_raw, subestado_raw = extraer_estado_y_subestado(textos_raw)
+            fecha_asignacion_portal = extraer_fecha_asignacion(textos_limpios)
 
             botones = []
             for t in textos_limpios[-3:]:
@@ -266,6 +288,7 @@ async def extraer_ots_portalpro(page):
                 "mt": norm_clave(mt),
                 "estado": estado_raw,
                 "subestado": subestado_raw,
+                "fecha_asignacion": fecha_asignacion_portal,
                 "botones": ", ".join(botones),
             })
 
@@ -402,7 +425,6 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
 
         if nuevo_al in COLORES_ESTADO:
             estilo = COLORES_ESTADO[nuevo_al]
-            # Columna AL es índice 37 (0-based), fila_num es 1-based -> startRowIndex = fila_num - 1
             requests_formato.append({
                 "repeatCell": {
                     "range": {
@@ -427,11 +449,16 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
             colores_aplicados += 1
 
         col_hito = MAPA_COL_HISTORIAL.get(nuevo_al)
+        fecha_hito = (
+            ot["fecha_asignacion"]
+            if nuevo_al == "ASIGNADO" and ot.get("fecha_asignacion")
+            else ahora_str
+        )
 
         if ot["wo"] not in mapa_hist_por_wo:
-            nueva_fila_hist = [ot["wo"], supervisor_mat, agencia_mat, ticket_mat, "", "", "", "", "", ""]
+            nueva_fila_hist = [ot["wo"], supervisor_mat, agencia_mat, ticket_mat, "", "", "", "", ""]
             if col_hito and 1 <= col_hito <= len(nueva_fila_hist):
-                nueva_fila_hist[col_hito - 1] = ahora_str
+                nueva_fila_hist[col_hito - 1] = fecha_hito
             nuevas_filas_hist.append(nueva_fila_hist)
             mapa_hist_por_wo[ot["wo"]] = {
                 "fila_num": None,
@@ -448,7 +475,7 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
                     letra_col = col_num_a_letra(col_hito)
                     updates_values.append({
                         "range": f"'{PESTAÑA_HISTORIAL}'!{letra_col}{r_hist}",
-                        "values": [[ahora_str]],
+                        "values": [[fecha_hito]],
                     })
                     actualizados_hist += 1
 
