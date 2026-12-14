@@ -6,7 +6,6 @@ from datetime import datetime
 import zoneinfo
 from playwright.async_api import async_playwright
 import gspread
-from gspread_formatting import CellFormat, Color, format_cell_ranges
 
 TZ_LIMA = zoneinfo.ZoneInfo("America/Lima")
 
@@ -28,45 +27,54 @@ ESTADOS_CONOCIDOS = [
     "ANULADO",
 ]
 
-# Fondos de celda marcados y contrastados (RGB 0 a 1) para Columna AL en BD MATRIZ
+# Colores RGB (0 a 1) para fondo y letra de Columna AL en BD MATRIZ
 COLORES_ESTADO = {
-    "ASIGNADO": CellFormat(
-        backgroundColor=Color(0.82, 0.87, 0.96),
-        textFormat={"foregroundColor": Color(0.10, 0.16, 0.28), "bold": True},
-    ),
-    "EN COTIZACION": CellFormat(
-        backgroundColor=Color(0.72, 0.86, 1.0),
-        textFormat={"foregroundColor": Color(0.04, 0.24, 0.55), "bold": True},
-    ),
-    "APROBADO": CellFormat(
-        backgroundColor=Color(0.70, 0.94, 0.78),
-        textFormat={"foregroundColor": Color(0.04, 0.36, 0.15), "bold": True},
-    ),
-    "PROGRAMACION DE TRABAJOS": CellFormat(
-        backgroundColor=Color(1.0, 0.90, 0.62),
-        textFormat={"foregroundColor": Color(0.45, 0.26, 0.0), "bold": True},
-    ),
-    "TERMINADO": CellFormat(
-        backgroundColor=Color(0.84, 0.76, 1.0),
-        textFormat={"foregroundColor": Color(0.26, 0.08, 0.48), "bold": True},
-    ),
-    "VALIDADO": CellFormat(
-        backgroundColor=Color(0.66, 0.80, 1.0),
-        textFormat={"foregroundColor": Color(0.06, 0.18, 0.45), "bold": True},
-    ),
-    "ANULADO": CellFormat(
-        backgroundColor=Color(0.86, 0.86, 0.86),
-        textFormat={"foregroundColor": Color(0.30, 0.30, 0.30), "bold": True},
-    ),
+    "ASIGNADO": {
+        "bg": {"red": 0.82, "green": 0.87, "blue": 0.96},
+        "fg": {"red": 0.10, "green": 0.16, "blue": 0.28},
+        "bold": True,
+    },
+    "EN COTIZACION": {
+        "bg": {"red": 0.72, "green": 0.86, "blue": 1.00},
+        "fg": {"red": 0.04, "green": 0.24, "blue": 0.55},
+        "bold": True,
+    },
+    "APROBADO": {
+        "bg": {"red": 0.70, "green": 0.94, "blue": 0.78},
+        "fg": {"red": 0.04, "green": 0.36, "blue": 0.15},
+        "bold": True,
+    },
+    "PROGRAMACION DE TRABAJOS": {
+        "bg": {"red": 1.00, "green": 0.90, "blue": 0.62},
+        "fg": {"red": 0.45, "green": 0.26, "blue": 0.00},
+        "bold": True,
+    },
+    "TERMINADO": {
+        "bg": {"red": 0.84, "green": 0.76, "blue": 1.00},
+        "fg": {"red": 0.26, "green": 0.08, "blue": 0.48},
+        "bold": True,
+    },
+    "VALIDADO": {
+        "bg": {"red": 0.66, "green": 0.80, "blue": 1.00},
+        "fg": {"red": 0.06, "green": 0.18, "blue": 0.45},
+        "bold": True,
+    },
+    "ANULADO": {
+        "bg": {"red": 0.86, "green": 0.86, "blue": 0.86},
+        "fg": {"red": 0.30, "green": 0.30, "blue": 0.30},
+        "bold": True,
+    },
 }
 
-# Mapeo de estado normalizado -> columna (1-based) en HISTORIAL PORTAL PRO (E=5, F=6, G=7, H=8, I=9)
+# Mapeo de estado normalizado -> columna (1-based) en HISTORIAL PORTAL PRO
+# E=5 (Asignado), F=6 (En Cotización), G=7 (Aprobado), H=8 (Prog. Trabajos), I=9 (Terminado), J=10 (Validado)
 MAPA_COL_HISTORIAL = {
     "ASIGNADO": 5,
     "EN COTIZACION": 6,
     "APROBADO": 7,
     "PROGRAMACION DE TRABAJOS": 8,
     "TERMINADO": 9,
+    "VALIDADO": 10,
 }
 
 
@@ -115,15 +123,11 @@ def extraer_estado_y_subestado(textos):
         if estado_en_celda and not estado_raw:
             estado_raw = estado_en_celda
 
-            # Buscar subestado en las líneas de la misma celda distintas al estado
             candidatos_linea = []
             for ln in lineas:
                 ln_norm = norm_clave(ln)
-                if not ln_norm:
+                if not ln_norm or ln_norm == estado_en_celda or ln_norm in ESTADOS_CONOCIDOS:
                     continue
-                if ln_norm == estado_en_celda or ln_norm in ESTADOS_CONOCIDOS:
-                    continue
-                # Quitar prefijo del estado si viene pegado en la misma línea
                 ln_limpio = re.sub(
                     r"^(EN COTIZACI[ÓO]N|ASIGNADO|APROBADO|PROGRAMACI[ÓO]N DE TRABAJOS|TERMINADO|VALIDADO|ANULADO)\s*[:\-–—]?\s*",
                     "",
@@ -139,7 +143,6 @@ def extraer_estado_y_subestado(textos):
         elif estado_en_celda and estado_en_celda != estado_raw and not subestado_raw:
             subestado_raw = " ".join(lineas)
 
-    # Respaldo: si aún no hay subestado, buscar texto descriptivo corto que no sea fecha, prioridad, usuario ni botón
     if not subestado_raw and estado_raw:
         for t in textos:
             lineas = [re.sub(r"\s+", " ", ln).strip() for ln in t.splitlines() if ln.strip()]
@@ -167,6 +170,7 @@ def extraer_estado_y_subestado(textos):
                         "VISITA",
                         "CLIENTE",
                         "APROBACION",
+                        "CONFORME",
                     ]
                 ):
                     subestado_raw = ln
@@ -325,8 +329,20 @@ def enviar_batch_values(sh, updates_data):
             time.sleep(1.5)
 
 
+def aplicar_colores_al_batch(sh, sheet_matriz_id, requests_formato):
+    if not requests_formato:
+        return
+    tam_lote = 100
+    for i in range(0, len(requests_formato), tam_lote):
+        lote = requests_formato[i : i + tam_lote]
+        sh.batch_update({"requests": lote})
+        if i + tam_lote < len(requests_formato):
+            time.sleep(1.5)
+
+
 def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
     ahora_str = datetime.now(TZ_LIMA).strftime("%d/%m/%Y %H:%M:%S")
+    sheet_matriz_id = sheet_matriz.id
 
     filas_matriz = sheet_matriz.get_all_values()[1:]
     filas_hist = sheet_historial.get_all_values()
@@ -342,12 +358,13 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
 
     updates_values = []
     nuevas_filas_hist = []
-    formatos_al = []
+    requests_formato = []
 
     actualizados_matriz = 0
     actualizados_hist = 0
     creados_hist = 0
     subestados_capturados = 0
+    colores_aplicados = 0
 
     for ot in ots_portal:
         match = buscar_fila_matriz(filas_matriz, ot["wo"], ot["mt"], ot["agencia"])
@@ -384,13 +401,36 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
             actualizados_matriz += 1
 
         if nuevo_al in COLORES_ESTADO:
-            formatos_al.append((f"AL{fila_num}", COLORES_ESTADO[nuevo_al]))
+            estilo = COLORES_ESTADO[nuevo_al]
+            # Columna AL es índice 37 (0-based), fila_num es 1-based -> startRowIndex = fila_num - 1
+            requests_formato.append({
+                "repeatCell": {
+                    "range": {
+                        "sheetId": sheet_matriz_id,
+                        "startRowIndex": fila_num - 1,
+                        "endRowIndex": fila_num,
+                        "startColumnIndex": 37,
+                        "endColumnIndex": 38,
+                    },
+                    "cell": {
+                        "userEnteredFormat": {
+                            "backgroundColor": estilo["bg"],
+                            "textFormat": {
+                                "foregroundColor": estilo["fg"],
+                                "bold": estilo["bold"],
+                            },
+                        }
+                    },
+                    "fields": "userEnteredFormat(backgroundColor,textFormat)",
+                }
+            })
+            colores_aplicados += 1
 
         col_hito = MAPA_COL_HISTORIAL.get(nuevo_al)
 
         if ot["wo"] not in mapa_hist_por_wo:
-            nueva_fila_hist = [ot["wo"], supervisor_mat, agencia_mat, ticket_mat, "", "", "", "", ""]
-            if col_hito:
+            nueva_fila_hist = [ot["wo"], supervisor_mat, agencia_mat, ticket_mat, "", "", "", "", "", ""]
+            if col_hito and 1 <= col_hito <= len(nueva_fila_hist):
                 nueva_fila_hist[col_hito - 1] = ahora_str
             nuevas_filas_hist.append(nueva_fila_hist)
             mapa_hist_por_wo[ot["wo"]] = {
@@ -418,10 +458,10 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
         time.sleep(1.5)
         sheet_historial.append_rows(nuevas_filas_hist, value_input_option="USER_ENTERED")
 
-    if formatos_al:
+    if requests_formato:
         try:
             time.sleep(1.0)
-            format_cell_ranges(sheet_matriz, formatos_al)
+            aplicar_colores_al_batch(sh, sheet_matriz_id, requests_formato)
         except Exception as e:
             print(f"Aviso aplicando colores en AL: {e}")
 
@@ -429,7 +469,7 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
         f"Resumen -> BD MATRIZ actualizadas: {actualizados_matriz} | "
         f"Subestados detectados: {subestados_capturados} | "
         f"HISTORIAL creadas: {creados_hist}, actualizadas: {actualizados_hist} | "
-        f"Colores AL: {len(formatos_al)}"
+        f"Colores AL: {colores_aplicados}"
     )
 
 
