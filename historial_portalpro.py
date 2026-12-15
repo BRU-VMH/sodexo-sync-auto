@@ -125,6 +125,18 @@ def extraer_fecha_asignacion(textos_limpios):
     return ""
 
 
+def _clave_orden_llegada(fila_hist, fecha_asignacion_raw):
+    # Ordena de más antiguo a más reciente según la fecha/hora de asignación
+    texto = (fecha_asignacion_raw or (fila_hist[4] if len(fila_hist) > 4 else "") or "").strip()
+    for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y"):
+        try:
+            dt = datetime.strptime(texto, fmt)
+            return (0, dt, fila_hist[0] if fila_hist else "")
+        except ValueError:
+            continue
+    return (1, datetime.max, fila_hist[0] if fila_hist else "")
+
+
 def extraer_estado_y_subestado(textos):
     estado_raw = ""
     subestado_raw = ""
@@ -459,7 +471,7 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
             nueva_fila_hist = [ot["wo"], supervisor_mat, agencia_mat, ticket_mat, "", "", "", "", ""]
             if col_hito and 1 <= col_hito <= len(nueva_fila_hist):
                 nueva_fila_hist[col_hito - 1] = fecha_hito
-            nuevas_filas_hist.append(nueva_fila_hist)
+            nuevas_filas_hist.append((nueva_fila_hist, ot.get("fecha_asignacion", "")))
             mapa_hist_por_wo[ot["wo"]] = {
                 "fila_num": None,
                 "valores": nueva_fila_hist,
@@ -482,8 +494,10 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
     enviar_batch_values(sh, updates_values)
 
     if nuevas_filas_hist:
+        nuevas_filas_hist.sort(key=lambda par: _clave_orden_llegada(par[0], par[1]))
+        filas_ordenadas_para_agregar = [par[0] for par in nuevas_filas_hist]
         time.sleep(1.5)
-        sheet_historial.append_rows(nuevas_filas_hist, value_input_option="USER_ENTERED")
+        sheet_historial.append_rows(filas_ordenadas_para_agregar, value_input_option="USER_ENTERED")
 
     if requests_formato:
         try:
