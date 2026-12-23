@@ -611,13 +611,13 @@ async def registrar_filas_sin_romper_formulas(sheet_matriz, sheet_reloj, filas_e
 
         r = target_matriz
         f_supervisor   = f'=SI(D{r}="","",BUSCARX(D{r}, SPVSRS!$B$2:$B$343, SPVSRS!$G$2:$G$343, "CHRISTIAN CASTELLARES"))'
-        f_semana_deriv = f'=SI(I{r}="","","SEMANA "&ENTERO((DIA(I{r})-1)/7)+1)'
+        f_semana_deriv = f'=SI(I{r}="","","SEMANA "&INT((DIA(I{r})-1)/7)+1)'
         f_mes_deriv    = f'=SI(I{r}="","",ELEGIR(MES(I{r}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
         f_lp           = f'=BUSCARV(D{r},Agenc!$A$1:$Q$344,6,FALSO)'
         f_distancia    = f'=BUSCARV(D{r},Agenc!$A$1:$Q$344,14,FALSO)'
         f_estado_ap    = f'=SI(ESPACIOS(AF{r})="","COMPLETAR STATUS 2",SWITCH(AF{r},"PTTO APRBADO - EJECUTAR","APROBADO","EJECUTADO","EJECUTADO","PDNT APROBACION","EN APROBACIÓN","EQ EN LOCAL A INTERVENIR","EQP EN AGENCIA","OBSERVADO","OBSERVADO","SOLPED - LOGISTICA","SOLPED","RECHAZADO","RECHAZADO","PROYECTO INVERTER","PROYECTO",""))'
         f_mes_cierre   = f'=SI(AK{r}="","",ELEGIR(MES(AK{r}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
-        f_sem_cierre   = f'=SI(AJ{r}="CERRADO",SI(AK{r}="","","SEMANA "&ENTERO((DIA(AK{r})-1)/7)+1),"")'
+        f_sem_cierre   = f'=SI(AJ{r}="CERRADO",SI(AK{r}="","","SEMANA "&INT((DIA(AK{r})-1)/7)+1),"")'
 
         # Bloques alineados a BD MATRIZ actual (A:E, F, G:P, W, AH, AJ, AL:AM)
         sheet_matriz.update(
