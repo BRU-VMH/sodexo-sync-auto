@@ -609,41 +609,45 @@ async def registrar_filas_sin_romper_formulas(sheet_matriz, sheet_reloj, filas_e
         agencia_key = agencia_oficial_spvsrs.upper()
         supervisor_real = mapa_supervisores.get(agencia_key, "CHRISTIAN CASTELLARES")
 
-        f_supervisor = f'=SI(D{target_matriz}="","",BUSCARX(D{target_matriz}, SPVSRS!$B$2:$B$343, SPVSRS!$G$2:$G$343, "CHRISTIAN CASTELLARES"))'
-        f_mes_deriv  = f'=SI(H{target_matriz}="","",ELEGIR(MES(H{target_matriz}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
-        f_lp         = f'=BUSCARV(D{target_matriz},Agenc!$A$1:$Q$344,6,FALSO)'
-        f_col_n      = f'=BUSCARV(D{target_matriz},Agenc!$A$1:$Q$344,14,FALSO)'
-        f_col_ac     = f'=SI(AB{target_matriz}<>"","SI","NO")'
-        f_col_ag     = f'=SI(ESPACIOS(AE{target_matriz})="","COMPLETAR STATUS 2",SWITCH(AE{target_matriz},"PTTO APRBADO - EJECUTAR","APROBADO","EJECUTADO","EJECUTADO","PDNT APROBACION","EN APROBACIÓN","EQ EN LOCAL A INTERVENIR","EQP EN AGENCIA","OBSERVADO","OBSERVADO","SOLPED - LOGISTICA","SOLPED","RECHAZADO","RECHAZADO","PROYECTO INVERTER","PROYECTO",""))'
+        r = target_matriz
+        f_supervisor   = f'=SI(D{r}="","",BUSCARX(D{r}, SPVSRS!$B$2:$B$343, SPVSRS!$G$2:$G$343, "CHRISTIAN CASTELLARES"))'
+        f_semana_deriv = f'=SI(I{r}="","","SEMANA "&ENTERO((DIA(I{r})-1)/7)+1)'
+        f_mes_deriv    = f'=SI(I{r}="","",ELEGIR(MES(I{r}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
+        f_lp           = f'=BUSCARV(D{r},Agenc!$A$1:$Q$344,6,FALSO)'
+        f_distancia    = f'=BUSCARV(D{r},Agenc!$A$1:$Q$344,14,FALSO)'
+        f_estado_ap    = f'=SI(ESPACIOS(AF{r})="","COMPLETAR STATUS 2",SWITCH(AF{r},"PTTO APRBADO - EJECUTAR","APROBADO","EJECUTADO","EJECUTADO","PDNT APROBACION","EN APROBACIÓN","EQ EN LOCAL A INTERVENIR","EQP EN AGENCIA","OBSERVADO","OBSERVADO","SOLPED - LOGISTICA","SOLPED","RECHAZADO","RECHAZADO","PROYECTO INVERTER","PROYECTO",""))'
+        f_mes_cierre   = f'=SI(AK{r}="","",ELEGIR(MES(AK{r}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
+        f_sem_cierre   = f'=SI(AJ{r}="CERRADO",SI(AK{r}="","","SEMANA "&ENTERO((DIA(AK{r})-1)/7)+1),"")'
 
-        nueva_matriz = [""] * 39
-        nueva_matriz[0]  = nuevo_codigo_a
-        nueva_matriz[1]  = wo_sodexo
-        nueva_matriz[2]  = f_supervisor
-        nueva_matriz[3]  = agencia_oficial_spvsrs
-        nueva_matriz[4]  = ticket_id
-        nueva_matriz[5]  = f_mes_deriv
-        nueva_matriz[6]  = "2026"
-        nueva_matriz[7]  = fecha_deriv_limpia
-        nueva_matriz[8]  = f_lp
-        nueva_matriz[9]  = solicitante
-        nueva_matriz[10] = "MDA"
-        nueva_matriz[11] = detalle_procesado
-        nueva_matriz[12] = prioridad_calculada
-        nueva_matriz[13] = f_col_n
-        nueva_matriz[14] = "P"
-        nueva_matriz[21] = "NO"
-        nueva_matriz[28] = f_col_ac
-        nueva_matriz[32] = f_col_ag
-        nueva_matriz[34] = "PNDT VISITA"
-
-        sheet_matriz.update(range_name=f"A{target_matriz}:AM{target_matriz}", values=[nueva_matriz], value_input_option="USER_ENTERED")
-        aplicar_bordes_a_fila(sheet_matriz, target_matriz, max_col="AM")
+        # Bloques alineados a BD MATRIZ actual (A:E, F, G:P, W, AH, AJ, AL:AM)
+        sheet_matriz.update(
+            range_name=f"A{r}:E{r}",
+            values=[[nuevo_codigo_a, wo_sodexo, f_supervisor, agencia_oficial_spvsrs, ticket_id]],
+            value_input_option="USER_ENTERED"
+        )
+        sheet_matriz.update_cell(r, 6, f_semana_deriv)  # F: SEMANA DERIVACIÓN
+        sheet_matriz.update(
+            range_name=f"G{r}:P{r}",
+            values=[[
+                f_mes_deriv, "2026", fecha_deriv_limpia, f_lp, solicitante,
+                "MDA", detalle_procesado, prioridad_calculada, f_distancia, "P"
+            ]],
+            value_input_option="USER_ENTERED"
+        )
+        sheet_matriz.update_cell(r, 23, "NO")            # W: Aplica Paliativo Si/No
+        sheet_matriz.update_cell(r, 34, f_estado_ap)    # AH: ESTADO APROBACIONES
+        sheet_matriz.update_cell(r, 36, "PNDT VISITA")  # AJ: ESTADO ADMINISTRATIVO
+        sheet_matriz.update(
+            range_name=f"AL{r}:AM{r}",
+            values=[[f_mes_cierre, f_sem_cierre]],
+            value_input_option="USER_ENTERED"
+        )
+        aplicar_bordes_a_fila(sheet_matriz, r, max_col="AM")
 
         sheet_reloj.update_cell(target_reloj, 10, ticket_id)
 
         sheet_reloj.copy_range(
-            f"A2:CE2",
+            "A2:CE2",
             f"A{target_reloj}:CE{target_reloj}",
             paste_type="PASTE_FORMULA"
         )
