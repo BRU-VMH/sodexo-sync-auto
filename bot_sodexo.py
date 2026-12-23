@@ -538,6 +538,26 @@ async def generar_y_enviar_ficha_telegram(context, ticket, agencia, supervisor, 
         if os.path.exists(img_path):
             os.remove(img_path)
 
+def reparar_formulas_recientes(sheet_matriz, ultimas_filas=20):
+    try:
+        total_filas = sheet_matriz.row_count
+        inicio = max(2, total_filas - ultimas_filas + 1)
+        rango_f = sheet_matriz.get(f"F{inicio}:F{total_filas}", value_render_option="FORMULA")
+        actualizaciones = []
+        for idx, fila in enumerate(rango_f):
+            r = inicio + idx
+            val = fila[0] if fila else ""
+            if isinstance(val, str) and ("ENTERO(" in val or "DIA(" in val):
+                actualizaciones.append({
+                    "range": f"F{r}",
+                    "values": [[f'=IF(I{r}="","","SEMANA "&INT((DAY(I{r})-1)/7)+1)']]
+                })
+        if actualizaciones:
+            sheet_matriz.batch_update(actualizaciones, value_input_option="USER_ENTERED")
+            print(f"   -> Reparadas {len(actualizaciones)} celda(s) en columna F.")
+    except Exception as e:
+        print(f"   [!] Aviso al reparar F: {e}")
+
 async def registrar_filas_sin_romper_formulas(sheet_matriz, sheet_reloj, filas_extraidas, tickets_existentes, lista_agencias_spvsrs, mapa_supervisores, context):
     try:
         sheet_reloj.clear_basic_filter()
@@ -610,22 +630,21 @@ async def registrar_filas_sin_romper_formulas(sheet_matriz, sheet_reloj, filas_e
         supervisor_real = mapa_supervisores.get(agencia_key, "CHRISTIAN CASTELLARES")
 
         r = target_matriz
-        f_supervisor   = f'=SI(D{r}="","",BUSCARX(D{r}, SPVSRS!$B$2:$B$343, SPVSRS!$G$2:$G$343, "CHRISTIAN CASTELLARES"))'
-        f_semana_deriv = f'=SI(I{r}="","","SEMANA "&INT((DIA(I{r})-1)/7)+1)'
-        f_mes_deriv    = f'=SI(I{r}="","",ELEGIR(MES(I{r}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
-        f_lp           = f'=BUSCARV(D{r},Agenc!$A$1:$Q$344,6,FALSO)'
-        f_distancia    = f'=BUSCARV(D{r},Agenc!$A$1:$Q$344,14,FALSO)'
-        f_estado_ap    = f'=SI(ESPACIOS(AF{r})="","COMPLETAR STATUS 2",SWITCH(AF{r},"PTTO APRBADO - EJECUTAR","APROBADO","EJECUTADO","EJECUTADO","PDNT APROBACION","EN APROBACIÓN","EQ EN LOCAL A INTERVENIR","EQP EN AGENCIA","OBSERVADO","OBSERVADO","SOLPED - LOGISTICA","SOLPED","RECHAZADO","RECHAZADO","PROYECTO INVERTER","PROYECTO",""))'
-        f_mes_cierre   = f'=SI(AK{r}="","",ELEGIR(MES(AK{r}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
-        f_sem_cierre   = f'=SI(AJ{r}="CERRADO",SI(AK{r}="","","SEMANA "&INT((DIA(AK{r})-1)/7)+1),"")'
+        f_supervisor   = f'=IF(D{r}="","",XLOOKUP(D{r}, SPVSRS!$B$2:$B$343, SPVSRS!$G$2:$G$343, "CHRISTIAN CASTELLARES"))'
+        f_semana_deriv = f'=IF(I{r}="","","SEMANA "&INT((DAY(I{r})-1)/7)+1)'
+        f_mes_deriv    = f'=IF(I{r}="","",CHOOSE(MONTH(I{r}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
+        f_lp           = f'=VLOOKUP(D{r},Agenc!$A$1:$Q$344,6,FALSE)'
+        f_distancia    = f'=VLOOKUP(D{r},Agenc!$A$1:$Q$344,14,FALSE)'
+        f_estado_ap    = f'=IF(TRIM(AF{r})="","COMPLETAR STATUS 2",SWITCH(AF{r},"PTTO APRBADO - EJECUTAR","APROBADO","EJECUTADO","EJECUTADO","PDNT APROBACION","EN APROBACIÓN","EQ EN LOCAL A INTERVENIR","EQP EN AGENCIA","OBSERVADO","OBSERVADO","SOLPED - LOGISTICA","SOLPED","RECHAZADO","RECHAZADO","PROYECTO INVERTER","PROYECTO",""))'
+        f_mes_cierre   = f'=IF(AK{r}="","",CHOOSE(MONTH(AK{r}),"A- ENERO","B- FEBRERO","C- MARZO","D- ABRIL","E- MAYO","F- JUNIO","G- JULIO","H- AGOSTO","I- SEPTIEMBRE","J- OCTUBRE","K- NOVIEMBRE","L- DICIEMBRE"))'
+        f_sem_cierre   = f'=IF(AJ{r}="CERRADO",IF(AK{r}="","","SEMANA "&INT((DAY(AK{r})-1)/7)+1),"")'
 
-        # Bloques alineados a BD MATRIZ actual (A:E, F, G:P, W, AH, AJ, AL:AM)
         sheet_matriz.update(
             range_name=f"A{r}:E{r}",
             values=[[nuevo_codigo_a, wo_sodexo, f_supervisor, agencia_oficial_spvsrs, ticket_id]],
             value_input_option="USER_ENTERED"
         )
-        sheet_matriz.update_cell(r, 6, f_semana_deriv)  # F: SEMANA DERIVACIÓN
+        sheet_matriz.update_cell(r, 6, f_semana_deriv)
         sheet_matriz.update(
             range_name=f"G{r}:P{r}",
             values=[[
@@ -634,9 +653,9 @@ async def registrar_filas_sin_romper_formulas(sheet_matriz, sheet_reloj, filas_e
             ]],
             value_input_option="USER_ENTERED"
         )
-        sheet_matriz.update_cell(r, 23, "NO")            # W: Aplica Paliativo Si/No
-        sheet_matriz.update_cell(r, 34, f_estado_ap)    # AH: ESTADO APROBACIONES
-        sheet_matriz.update_cell(r, 36, "PNDT VISITA")  # AJ: ESTADO ADMINISTRATIVO
+        sheet_matriz.update_cell(r, 23, "NO")
+        sheet_matriz.update_cell(r, 34, f_estado_ap)
+        sheet_matriz.update_cell(r, 36, "PNDT VISITA")
         sheet_matriz.update(
             range_name=f"AL{r}:AM{r}",
             values=[[f_mes_cierre, f_sem_cierre]],
@@ -695,6 +714,8 @@ async def main():
     sheet_matriz = spreadsheet.worksheet(PESTAÑA_MATRIZ)
     sheet_reloj = spreadsheet.worksheet(PESTAÑA_RELOJ)
     print(f"   -> Conectado al '{sheet_matriz.title}' y '{sheet_reloj.title}'.")
+
+    reparar_formulas_recientes(sheet_matriz, ultimas_filas=25)
 
     lista_agencias_spvsrs = cargar_agencias_desde_spvsrs(spreadsheet)
     mapa_supervisores = cargar_supervisores_dict(spreadsheet)
