@@ -27,7 +27,7 @@ ESTADOS_CONOCIDOS = [
     "ANULADO",
 ]
 
-# Colores RGB (0 a 1) para fondo y letra de Columna AL en BD MATRIZ
+# Colores RGB (0 a 1) para fondo y letra de Columna AN (Estado Portal Pro) en BD MATRIZ
 COLORES_ESTADO = {
     "ASIGNADO": {
         "bg": {"red": 0.82, "green": 0.87, "blue": 0.96},
@@ -104,8 +104,6 @@ def extraer_mt(texto):
 
 
 def extraer_fecha_asignacion(textos_limpios):
-    # En la tabla de PortalPro, "Fecha de Asignación" viene como DD/MM/YYYY HH:MM:SS
-    # Evitamos fechas que vengan precedidas por etiquetas de "Fechas" (Reg:, Reg.Vis:, Conf.Vis:, Ini.Ejec:, Ini.Prog:)
     for t in textos_limpios:
         t_limpio = re.sub(r"\s+", " ", t).strip()
         if re.search(r"\b(REG|REG\.VIS|CONF\.VIS|INI\.EJEC|INI\.PROG)\s*:", t_limpio, flags=re.IGNORECASE):
@@ -126,7 +124,6 @@ def extraer_fecha_asignacion(textos_limpios):
 
 
 def _clave_orden_llegada(fila_hist, fecha_asignacion_raw):
-    # Ordena de más antiguo a más reciente según la fecha/hora de asignación
     texto = (fecha_asignacion_raw or (fila_hist[4] if len(fila_hist) > 4 else "") or "").strip()
     for fmt in ("%d/%m/%Y %H:%M:%S", "%d/%m/%Y %H:%M", "%d/%m/%Y"):
         try:
@@ -411,40 +408,45 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
         agencia_mat = (fila_mat[3] if len(fila_mat) > 3 else "").strip()
         ticket_mat = (fila_mat[4] if len(fila_mat) > 4 else "").strip()
 
-        estado_actual_al = (fila_mat[37] if len(fila_mat) > 37 else "").strip()
-        subestado_actual_am = (fila_mat[38] if len(fila_mat) > 38 else "").strip()
-        botones_actual_an = (fila_mat[39] if len(fila_mat) > 39 else "").strip()
+        # Columnas desplazadas en BD MATRIZ:
+        # AN (idx 39) = Estado Portal Pro
+        # AO (idx 40) = Sub-estado Portal
+        # AP (idx 41) = Acción / Botón Activo
+        # AQ (idx 42) = Último Cambio Portal
+        estado_actual_an = (fila_mat[39] if len(fila_mat) > 39 else "").strip()
+        subestado_actual_ao = (fila_mat[40] if len(fila_mat) > 40 else "").strip()
+        botones_actual_ap = (fila_mat[41] if len(fila_mat) > 41 else "").strip()
 
-        nuevo_al = ot["estado"]
-        nuevo_am = ot["subestado"]
-        nuevo_an = ot["botones"]
+        nuevo_an = ot["estado"]
+        nuevo_ao = ot["subestado"]
+        nuevo_ap = ot["botones"]
 
-        if nuevo_am:
+        if nuevo_ao:
             subestados_capturados += 1
 
         hubo_cambio = (
-            norm_clave(estado_actual_al) != norm_clave(nuevo_al)
-            or norm_clave(subestado_actual_am) != norm_clave(nuevo_am)
-            or norm_clave(botones_actual_an) != norm_clave(nuevo_an)
+            norm_clave(estado_actual_an) != norm_clave(nuevo_an)
+            or norm_clave(subestado_actual_ao) != norm_clave(nuevo_ao)
+            or norm_clave(botones_actual_ap) != norm_clave(nuevo_ap)
         )
 
         if hubo_cambio:
             updates_values.append({
-                "range": f"'{PESTAÑA_MATRIZ}'!AL{fila_num}:AO{fila_num}",
-                "values": [[nuevo_al, nuevo_am, nuevo_an, ahora_str]],
+                "range": f"'{PESTAÑA_MATRIZ}'!AN{fila_num}:AQ{fila_num}",
+                "values": [[nuevo_an, nuevo_ao, nuevo_ap, ahora_str]],
             })
             actualizados_matriz += 1
 
-        if nuevo_al in COLORES_ESTADO:
-            estilo = COLORES_ESTADO[nuevo_al]
+        if nuevo_an in COLORES_ESTADO:
+            estilo = COLORES_ESTADO[nuevo_an]
             requests_formato.append({
                 "repeatCell": {
                     "range": {
                         "sheetId": sheet_matriz_id,
                         "startRowIndex": fila_num - 1,
                         "endRowIndex": fila_num,
-                        "startColumnIndex": 37,
-                        "endColumnIndex": 38,
+                        "startColumnIndex": 39,  # AN
+                        "endColumnIndex": 40,
                     },
                     "cell": {
                         "userEnteredFormat": {
@@ -460,10 +462,10 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
             })
             colores_aplicados += 1
 
-        col_hito = MAPA_COL_HISTORIAL.get(nuevo_al)
+        col_hito = MAPA_COL_HISTORIAL.get(nuevo_an)
         fecha_hito = (
             ot["fecha_asignacion"]
-            if nuevo_al == "ASIGNADO" and ot.get("fecha_asignacion")
+            if nuevo_an == "ASIGNADO" and ot.get("fecha_asignacion")
             else ahora_str
         )
 
@@ -504,13 +506,13 @@ def procesar_actualizaciones(sh, sheet_matriz, sheet_historial, ots_portal):
             time.sleep(1.0)
             aplicar_colores_al_batch(sh, sheet_matriz_id, requests_formato)
         except Exception as e:
-            print(f"Aviso aplicando colores en AL: {e}")
+            print(f"Aviso aplicando colores en AN: {e}")
 
     print(
         f"Resumen -> BD MATRIZ actualizadas: {actualizados_matriz} | "
         f"Subestados detectados: {subestados_capturados} | "
         f"HISTORIAL creadas: {creados_hist}, actualizadas: {actualizados_hist} | "
-        f"Colores AL: {colores_aplicados}"
+        f"Colores AN: {colores_aplicados}"
     )
 
 
